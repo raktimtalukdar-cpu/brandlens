@@ -152,6 +152,7 @@ async def analyze(req: AnalyzeRequest):
 
     superleap = SuperleapData(**superleap_raw) if superleap_raw else None
 
+    competitors = pay_result.get("competitors", [])
     razorpay_recs, general_recs = build_recommendations(
         categories=categories,
         gateways=gateways,
@@ -163,6 +164,7 @@ async def analyze(req: AnalyzeRequest):
         has_cod=pay_result.get("has_cod", False),
         has_subscription=pay_result.get("has_subscription", False),
         superleap_live_products=superleap.live_products if superleap else [],
+        competitors=competitors,
     )
 
     from bs4 import BeautifulSoup
@@ -182,6 +184,7 @@ async def analyze(req: AnalyzeRequest):
         grade=overall_grade(total, max_score),
         categories=categories,
         payment_gateways=gateways,
+        competitors=competitors,
         aov_estimate=aov,
         traffic_estimate=traffic,
         superleap=superleap,

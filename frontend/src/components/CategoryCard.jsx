@@ -50,13 +50,16 @@ export default function CategoryCard({ categoryKey, data }) {
           { label: details.compression_enabled ? "Compression ON" : "No compression", ok: !!details.compression_enabled },
           { label: details.cdn_name || (details.cdn_detected ? "CDN active" : "No CDN"), ok: !!details.cdn_detected },
         ];
-      case "checkout":
+      case "checkout": {
+        const gateways = details.gateways_detected || [];
+        const competitors = details.competitors || [];
         return [
           { label: "HTTPS", ok: details.is_https },
-          { label: "Payment Gateway", ok: (details.gateways_detected || []).length > 0 },
+          { label: gateways.length > 0 ? `${gateways.slice(0,2).join(" + ")}` : "No Gateway", ok: gateways.length > 0 },
           { label: "UPI Payments", ok: details.has_upi },
-          { label: "Cart / Checkout", ok: details.has_cart },
+          { label: competitors.length > 0 ? `⚠ ${competitors.map(c=>c.display).slice(0,2).join(", ")}` : "No Competitors", ok: competitors.length === 0 },
         ];
+      }
       case "content":
         return [
           { label: "Readability", ok: (details.readability_score || 0) >= 5 },

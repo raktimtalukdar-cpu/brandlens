@@ -18,6 +18,9 @@ class Recommendation(BaseModel):
     priority: str       # "critical" | "high" | "medium" | "low"
     title: str
     description: str
+    steps: List[str] = []           # numbered action steps
+    code_snippet: Optional[str] = None  # copy-paste code block
+    code_language: Optional[str] = None # "html" | "json" | "bash" | "nginx"
     cta: Optional[str] = None
     cta_url: Optional[str] = None
     icon: Optional[str] = None
@@ -39,6 +42,7 @@ class AnalyzeResponse(BaseModel):
     grade: str
     categories: Dict[str, CategoryScore]
     payment_gateways: List[str]
+    competitors: List[dict] = []
     aov_estimate: Optional[int] = None
     traffic_estimate: str
     superleap: Optional[SuperleapData] = None

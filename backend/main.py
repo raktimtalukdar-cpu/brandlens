@@ -1,13 +1,20 @@
 import asyncio
 import re
+import uuid
+import json
 from urllib.parse import urlparse
+from typing import AsyncGenerator
 
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 
 from config import get_settings
-from models import AnalyzeRequest, AnalyzeResponse, CategoryScore, SuperleapData
+from models import (
+    AnalyzeRequest, AnalyzeResponse, CategoryScore, SuperleapData,
+    SessionStartRequest, SessionStartResponse, ChatRequest, ChatMessage,
+)
 from analyzer.seo import analyze_seo
 from analyzer.performance import analyze_performance
 from analyzer.payments import analyze_payments
@@ -16,8 +23,10 @@ from analyzer.trust import analyze_trust
 from analyzer.llm_readability import analyze_llm_readability
 from analyzer.recommendations import build_recommendations
 from analyzer.superleap import lookup_merchant_products
+from analyzer.social import scrape_social_profiles
+from experts import EXPERT_CONFIGS, build_system_prompt
 
-app = FastAPI(title="Website Checkout Scorer", version="2.0.0")
+app = FastAPI(title="Website Checkout Scorer", version="3.0.0")
 settings = get_settings()
 
 app.add_middleware(
@@ -28,6 +37,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# In-memory session store  {session_id: {"analysis": dict, "social": dict, "brand": str}}
+_sessions: dict = {}
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
 
 def score_to_grade(score: int, max_score: int) -> str:
     pct = score / max_score * 100
@@ -66,17 +80,7 @@ def normalize_url(raw: str) -> str:
     return raw
 
 
-# ── Superleap MCP bridge ──────────────────────────────────────────────────────
-# The Superleap MCP tool is only available inside the Claude session context.
-# We expose a POST /api/superleap-lookup endpoint that the frontend can call separately,
-# and also support injecting results via the request body (superleap_data).
-# For server-side lookup, we call the MCP tool via the internal HTTP MCP proxy if available.
-
 async def _superleap_lookup(url: str) -> dict:
-    """
-    Try to call Superleap MCP server-side via the internal proxy at localhost:3333.
-    Falls back to not-found if unavailable.
-    """
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
@@ -90,32 +94,11 @@ async def _superleap_lookup(url: str) -> dict:
     return {"found": False, "live_products": [], "live_product_names": [], "merchant_id": None, "account_name": None, "l30d_gmv": None}
 
 
-@app.get("/health")
-async def health():
-    return {"status": "ok", "version": "2.0.0"}
-
-
-@app.post("/api/analyze", response_model=AnalyzeResponse)
-async def analyze(req: AnalyzeRequest):
-    url = normalize_url(req.url)
-
-    try:
-        parsed = urlparse(url)
-        if not parsed.netloc:
-            raise HTTPException(status_code=400, detail="Invalid URL")
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid URL")
-
-    try:
-        html, final_url = await fetch_html(url)
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(status_code=422, detail=f"Could not fetch website: HTTP {e.response.status_code}")
-    except Exception as e:
-        raise HTTPException(status_code=422, detail=f"Could not reach website: {str(e)}")
-
+async def _run_full_analysis(url: str) -> dict:
+    """Run all analyzers and return a serialisable analysis dict."""
+    html, final_url = await fetch_html(url)
     is_https = final_url.startswith("https://")
 
-    # Run all analyzers + Superleap lookup in parallel
     (
         seo_result,
         perf_result,
@@ -143,16 +126,15 @@ async def analyze(req: AnalyzeRequest):
         "llm": CategoryScore(score=llm_result["score"], max=20, grade=score_to_grade(llm_result["score"], 20), details=llm_result["details"]),
     }
 
-    max_score = sum(c.max for c in categories.values())  # 120
+    max_score = sum(c.max for c in categories.values())
     total = sum(c.score for c in categories.values())
 
     gateways = pay_result["gateways"]
     aov = pay_result.get("aov_estimate")
     traffic = trust_result.get("traffic_estimate", "unknown")
-
     superleap = SuperleapData(**superleap_raw) if superleap_raw else None
-
     competitors = pay_result.get("competitors", [])
+
     razorpay_recs, general_recs = build_recommendations(
         categories=categories,
         gateways=gateways,
@@ -177,7 +159,7 @@ async def analyze(req: AnalyzeRequest):
         "final_url": final_url,
     }
 
-    return AnalyzeResponse(
+    response = AnalyzeResponse(
         url=final_url,
         overall_score=total,
         max_score=max_score,
@@ -192,3 +174,184 @@ async def analyze(req: AnalyzeRequest):
         general_recommendations=general_recs,
         meta=meta,
     )
+    return response.model_dump()
+
+
+async def _stream_azure_claude(system: str, messages: list) -> AsyncGenerator[str, None]:
+    """Stream from Azure AI Anthropic endpoint as SSE data chunks."""
+    endpoint = settings.azure_anthropic_endpoint.rstrip("/")
+    url = f"{endpoint}/v1/messages"
+
+    payload = {
+        "model": settings.azure_deployment_name,
+        "max_tokens": 1024,
+        "system": system,
+        "messages": messages,
+        "stream": True,
+    }
+    headers = {
+        "x-api-key": settings.azure_anthropic_api_key,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+    }
+
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        async with client.stream("POST", url, json=payload, headers=headers) as resp:
+            if resp.status_code != 200:
+                body = await resp.aread()
+                yield f"data: {json.dumps({'error': f'Azure error {resp.status_code}: {body.decode()[:200]}'})}\n\n"
+                return
+
+            async for line in resp.aiter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                raw = line[5:].strip()
+                if raw == "[DONE]":
+                    yield "data: [DONE]\n\n"
+                    break
+                try:
+                    evt = json.loads(raw)
+                    if evt.get("type") == "content_block_delta":
+                        delta = evt.get("delta", {})
+                        if delta.get("type") == "text_delta":
+                            text = delta.get("text", "")
+                            if text:
+                                yield f"data: {json.dumps({'text': text})}\n\n"
+                    elif evt.get("type") == "message_stop":
+                        yield "data: [DONE]\n\n"
+                        break
+                except (json.JSONDecodeError, KeyError):
+                    continue
+
+
+# ── Health ────────────────────────────────────────────────────────────────────
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "version": "3.0.0"}
+
+
+# ── Legacy single-call analyze (keep for backwards compat) ────────────────────
+
+@app.post("/api/analyze", response_model=AnalyzeResponse)
+async def analyze(req: AnalyzeRequest):
+    url = normalize_url(req.url)
+    try:
+        parsed = urlparse(url)
+        if not parsed.netloc:
+            raise HTTPException(status_code=400, detail="Invalid URL")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid URL")
+
+    try:
+        result = await _run_full_analysis(url)
+        return result
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=422, detail=f"Could not fetch website: HTTP {e.response.status_code}")
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"Could not reach website: {str(e)}")
+
+
+# ── Chat Session ──────────────────────────────────────────────────────────────
+
+@app.post("/api/session/start", response_model=SessionStartResponse)
+async def session_start(req: SessionStartRequest):
+    """
+    Analyse the website + scrape social profiles.
+    Returns a session_id that can be used for subsequent chat calls.
+    """
+    url = normalize_url(req.url)
+    try:
+        parsed = urlparse(url)
+        if not parsed.netloc:
+            raise HTTPException(status_code=400, detail="Invalid URL")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid URL")
+
+    # Build social handles dict
+    handles = {}
+    if req.instagram:
+        handles["instagram"] = req.instagram
+    if req.youtube:
+        handles["youtube"] = req.youtube
+
+    # Run analysis + social scrape in parallel
+    try:
+        analysis, social_profiles = await asyncio.gather(
+            _run_full_analysis(url),
+            scrape_social_profiles(handles) if handles else _empty_dict(),
+        )
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=422, detail=f"Could not fetch website: HTTP {e.response.status_code}")
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"Could not reach website: {str(e)}")
+
+    session_id = str(uuid.uuid4())
+    # Use a clean brand name: prefer domain if title is too long
+    raw_title = analysis.get("meta", {}).get("title", "")
+    domain = (urlparse(analysis.get("url", url)).hostname or url).removeprefix("www.")
+    brand = raw_title if (raw_title and len(raw_title) <= 40) else domain
+
+    _sessions[session_id] = {
+        "analysis": analysis,
+        "social": social_profiles,
+        "brand": brand,
+    }
+
+    return SessionStartResponse(
+        session_id=session_id,
+        analysis=analysis,
+        social_profiles=social_profiles,
+        brand=brand,
+    )
+
+
+async def _empty_dict() -> dict:
+    return {}
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest):
+    """
+    Stream a response from the selected expert via Azure Claude SSE.
+    """
+    session = _sessions.get(req.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found. Please restart analysis.")
+
+    if req.expert not in EXPERT_CONFIGS:
+        raise HTTPException(status_code=400, detail=f"Unknown expert: {req.expert}")
+
+    system = build_system_prompt(req.expert, session["analysis"], session["social"])
+
+    # Build message history
+    messages = []
+    for msg in req.history:
+        messages.append({"role": msg.role, "content": msg.content})
+    messages.append({"role": "user", "content": req.message})
+
+    return StreamingResponse(
+        _stream_azure_claude(system, messages),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/experts")
+async def get_experts():
+    """Return expert configurations (without system prompts) for the frontend."""
+    return {k: {
+        "id": v["id"],
+        "name": v["name"],
+        "tagline": v["tagline"],
+        "avatar": v["avatar"],
+        "color": v["color"],
+        "bg": v["bg"],
+        "border": v["border"],
+        "description": v["description"],
+        "suggestions": v["suggestions"],
+        "welcome": v["welcome"],
+    } for k, v in EXPERT_CONFIGS.items()}

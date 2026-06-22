@@ -50,3 +50,30 @@ class AnalyzeResponse(BaseModel):
     general_recommendations: List[Recommendation]
     meta: dict
     error: Optional[str] = None
+
+
+# ── Chat / Session models ─────────────────────────────────────────────────────
+
+class SessionStartRequest(BaseModel):
+    url: str
+    instagram: Optional[str] = None
+    youtube: Optional[str] = None
+
+
+class SessionStartResponse(BaseModel):
+    session_id: str
+    analysis: dict          # AnalyzeResponse serialised as dict
+    social_profiles: dict
+    brand: str
+
+
+class ChatMessage(BaseModel):
+    role: str               # "user" | "assistant"
+    content: str
+
+
+class ChatRequest(BaseModel):
+    session_id: str
+    expert: str             # "gtm" | "brand" | "performance"
+    message: str
+    history: List[ChatMessage] = []

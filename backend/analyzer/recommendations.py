@@ -445,11 +445,16 @@ def build_recommendations(
 
     # ── Razorpay recommendations ──────────────────────────────────────────────
 
-    # Gateway: no gateway at all
-    if not gateways and not (live & {"Card", "UPI", "Netbanking", "magic_checkout"}):
-        razorpay_recs.append(_make("payment_gateway"))
+    # "Payment signals" = any evidence the site has a checkout/payment setup.
+    # If present, we never say "Add a payment gateway" — we say "Switch to Razorpay".
+    # Homepage scraping often misses gateway scripts that only load on /checkout.
+    payment_signals = bool(
+        gateways or comp_ids or has_upi or has_cod
+        or (live & {"Card", "UPI", "Netbanking", "magic_checkout"})
+        or categories["checkout"].details.get("has_cart")
+    )
 
-    # Competitor-specific switch recommendations
+    # Competitor-specific switch recommendations (highest priority)
     if "gokwik" in comp_ids:
         razorpay_recs.append(_make("competitor_gokwik"))
     elif "cashfree" in comp_ids:
@@ -458,8 +463,13 @@ def build_recommendations(
         razorpay_recs.append(_make("competitor_payu"))
     elif "easebuzz" in comp_ids:
         razorpay_recs.append(_make("competitor_easebuzz"))
-    elif gateways and "razorpay" not in gateways and not (live & {"Card", "UPI", "Netbanking"}):
-        razorpay_recs.append(_make("switch_to_razorpay"))
+    elif "razorpay" not in gateways and not (live & {"Card", "UPI", "Netbanking"}):
+        if payment_signals:
+            # Site has payments somewhere — offer to switch, not onboard from scratch
+            razorpay_recs.append(_make("switch_to_razorpay"))
+        else:
+            # Genuinely no payment evidence at all
+            razorpay_recs.append(_make("payment_gateway"))
 
     if "affordability" not in live and aov_estimate and aov_estimate >= 3000:
         razorpay_recs.append(_make("emi"))

@@ -1,0 +1,30 @@
+# Secrets — never commit
+backend/.env
+**/.env
+**/*.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.Python
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# OS
+.DS_Store
+*.log
+/tmp/
+
+# IDE
+.vscode/
+.idea/

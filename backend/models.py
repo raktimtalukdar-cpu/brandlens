@@ -1,0 +1,48 @@
+from pydantic import BaseModel
+from typing import Optional, Dict, List
+
+
+class AnalyzeRequest(BaseModel):
+    url: str
+
+
+class CategoryScore(BaseModel):
+    score: int
+    max: int
+    grade: str
+    details: dict
+
+
+class Recommendation(BaseModel):
+    type: str           # "razorpay" | "general"
+    priority: str       # "critical" | "high" | "medium" | "low"
+    title: str
+    description: str
+    cta: Optional[str] = None
+    cta_url: Optional[str] = None
+    icon: Optional[str] = None
+
+
+class SuperleapData(BaseModel):
+    found: bool
+    merchant_id: Optional[str] = None
+    account_name: Optional[str] = None
+    live_products: List[str] = []
+    live_product_names: List[str] = []
+    l30d_gmv: Optional[float] = None
+
+
+class AnalyzeResponse(BaseModel):
+    url: str
+    overall_score: int
+    max_score: int
+    grade: str
+    categories: Dict[str, CategoryScore]
+    payment_gateways: List[str]
+    aov_estimate: Optional[int] = None
+    traffic_estimate: str
+    superleap: Optional[SuperleapData] = None
+    razorpay_recommendations: List[Recommendation]
+    general_recommendations: List[Recommendation]
+    meta: dict
+    error: Optional[str] = None

@@ -52,7 +52,7 @@ const CATEGORY_LABELS = {
 
 export default function ChatView({ sessionData, expert, onBack, onSwitchExpert }) {
   const meta = EXPERT_META[expert];
-  const { analysis, brand, social_profiles, session_id } = sessionData;
+  const { analysis, brand, social_profiles, session_id, competitor_insights } = sessionData;
 
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
@@ -325,6 +325,23 @@ export default function ChatView({ sessionData, expert, onBack, onSwitchExpert }
             ))}
           </div>
         </div>
+
+        {/* Competitors mini-list */}
+        {competitor_insights?.competitors?.length > 0 && (
+          <div style={{
+            padding: "12px 16px",
+            borderTop: "1px solid rgba(255,255,255,0.05)",
+          }}>
+            <div style={{ fontSize: 10, color: "#374151", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 8 }}>
+              🔭 Top Rivals
+            </div>
+            {competitor_insights.competitors.slice(0, 3).map((c, i) => (
+              <div key={i} style={{ fontSize: 11, color: "#4B5563", marginBottom: 3 }}>
+                <span style={{ color: "#EF4444" }}>· </span>{c.name}
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Back button */}
         <div style={{

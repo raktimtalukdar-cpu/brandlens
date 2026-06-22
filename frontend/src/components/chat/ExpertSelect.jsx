@@ -55,9 +55,10 @@ const CATEGORY_LABELS = {
 
 export default function ExpertSelect({ sessionData, onSelect, onBack }) {
   const [hovered, setHovered] = useState(null);
-  const { analysis, brand, social_profiles } = sessionData;
+  const { analysis, brand, social_profiles, competitor_insights } = sessionData;
 
   const socialPlatforms = Object.keys(social_profiles || {}).filter(k => !social_profiles[k]?.error);
+  const competitors = competitor_insights?.competitors || [];
 
   return (
     <div style={{
@@ -278,6 +279,19 @@ export default function ExpertSelect({ sessionData, onSelect, onBack }) {
             </p>
           </div>
 
+          {/* Industry label */}
+          {competitor_insights?.industry && (
+            <div style={{
+              display: "inline-flex", alignItems: "center", gap: 6,
+              background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)",
+              borderRadius: 99, padding: "4px 12px", marginBottom: 20,
+              fontSize: 11, color: "#6B7280",
+            }}>
+              <span style={{ color: "#374151" }}>Industry:</span>
+              <span style={{ color: "#9CA3AF", fontWeight: 600 }}>{competitor_insights.industry}</span>
+            </div>
+          )}
+
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {EXPERTS.map(expert => (
               <button
@@ -350,8 +364,107 @@ export default function ExpertSelect({ sessionData, onSelect, onBack }) {
               </button>
             ))}
           </div>
+
+          {/* ── Competition Insights ── */}
+          {competitors.length > 0 && (
+            <div style={{ marginTop: 36 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20 }}>
+                <div style={{
+                  width: 28, height: 28, borderRadius: 8,
+                  background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.2)",
+                  display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14,
+                }}>
+                  🔭
+                </div>
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: "white" }}>Competition Insights</div>
+                  <div style={{ fontSize: 12, color: "#4B5563" }}>What your nearest rivals do well — and how to copy it</div>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                {competitors.map((comp, i) => (
+                  <CompetitorCard key={i} comp={comp} />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
+    </div>
+  );
+}
+
+
+function CompetitorCard({ comp }) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div style={{
+      background: "rgba(255,255,255,0.02)",
+      border: "1px solid rgba(255,255,255,0.07)",
+      borderRadius: 12,
+      overflow: "hidden",
+      transition: "border-color 0.2s",
+    }}>
+      {/* Header */}
+      <button
+        onClick={() => setExpanded(!expanded)}
+        style={{
+          width: "100%", background: "none", border: "none",
+          padding: "14px 16px", textAlign: "left", cursor: "pointer",
+          display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10,
+        }}
+      >
+        <div style={{ flex: 1 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+            <img
+              src={`https://www.google.com/s2/favicons?domain=${comp.url || comp.name}&sz=16`}
+              alt="" style={{ width: 14, height: 14, borderRadius: 3, flexShrink: 0 }}
+              onError={e => { e.target.style.display = "none"; }}
+            />
+            <span style={{ fontSize: 13, fontWeight: 700, color: "white" }}>{comp.name}</span>
+            {comp.url && (
+              <a
+                href={comp.url.startsWith("http") ? comp.url : `https://${comp.url}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={e => e.stopPropagation()}
+                style={{ fontSize: 10, color: "#374151", textDecoration: "none" }}
+              >
+                ↗
+              </a>
+            )}
+          </div>
+          {comp.strength && (
+            <div style={{ fontSize: 11, color: "#4B5563", lineHeight: 1.5 }}>
+              <span style={{ color: "#F59E0B" }}>⚡ </span>{comp.strength}
+            </div>
+          )}
+        </div>
+        <span style={{ fontSize: 12, color: "#374151", flexShrink: 0, paddingTop: 2 }}>
+          {expanded ? "▴" : "▾"} {comp.copy_tactics?.length || 0} tactics
+        </span>
+      </button>
+
+      {/* Expanded tactics */}
+      {expanded && comp.copy_tactics?.length > 0 && (
+        <div style={{
+          borderTop: "1px solid rgba(255,255,255,0.05)",
+          padding: "12px 16px",
+          display: "flex", flexDirection: "column", gap: 8,
+        }}>
+          <div style={{ fontSize: 10, fontWeight: 700, color: "#374151", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 }}>
+            Copy from them:
+          </div>
+          {comp.copy_tactics.map((tactic, i) => (
+            <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+              <span style={{ color: "#10B981", fontSize: 12, flexShrink: 0, marginTop: 1 }}>→</span>
+              <span style={{ fontSize: 12, color: "#9CA3AF", lineHeight: 1.6 }}>{tactic}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

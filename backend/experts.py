@@ -59,7 +59,7 @@ EXPERT_CONFIGS = {
 }
 
 
-def build_system_prompt(expert_id: str, analysis: dict, social_profiles: dict) -> str:
+def build_system_prompt(expert_id: str, analysis: dict, social_profiles: dict, competitor_insights: dict = None) -> str:
     """Build a rich system prompt for an expert with embedded website analysis context."""
 
     config = EXPERT_CONFIGS.get(expert_id)
@@ -111,6 +111,18 @@ Razorpay CRM Data:
                         f"YouTube ({data.get('channel_name', '')}): {data.get('subscribers', 'N/A')} subscribers, {data.get('video_count', 'N/A')} videos"
                     )
     social_ctx = "\n".join(social_lines) if social_lines else "Not provided"
+
+    # Competitor insights context
+    comp_ctx = ""
+    if competitor_insights and competitor_insights.get("competitors"):
+        industry = competitor_insights.get("industry", "")
+        if industry:
+            comp_ctx += f"\nIndustry Category: {industry}\n"
+        comp_ctx += "\nNearest Competitors & Copyable Tactics:\n"
+        for c in competitor_insights["competitors"]:
+            comp_ctx += f"\n{c.get('name', '')} — {c.get('strength', '')}\n"
+            for t in c.get("copy_tactics", []):
+                comp_ctx += f"  → {t}\n"
 
     # Expert-specific role
     if expert_id == "gtm":
@@ -167,7 +179,7 @@ Category Scores:
 {superleap_ctx}
 === SOCIAL PRESENCE ===
 {social_ctx}
-
+{f"=== COMPETITION INTELLIGENCE ==={comp_ctx}" if comp_ctx else ""}
 === YOUR ROLE ===
 {expert_focus}
 

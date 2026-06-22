@@ -65,6 +65,7 @@ class SessionStartResponse(BaseModel):
     analysis: dict          # AnalyzeResponse serialised as dict
     social_profiles: dict
     brand: str
+    competitor_insights: Optional[dict] = None
 
 
 class ChatMessage(BaseModel):
@@ -77,3 +78,16 @@ class ChatRequest(BaseModel):
     expert: str             # "gtm" | "brand" | "performance"
     message: str
     history: List[ChatMessage] = []
+
+
+class CompetitorTactic(BaseModel):
+    name: str
+    url: str = ""
+    strength: str = ""
+    copy_tactics: List[str] = []
+
+
+class CompetitorInsights(BaseModel):
+    industry: str = ""
+    competitors: List[CompetitorTactic] = []
+    source: str = "none"

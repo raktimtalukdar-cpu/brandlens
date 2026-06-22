@@ -24,6 +24,7 @@ from analyzer.llm_readability import analyze_llm_readability
 from analyzer.recommendations import build_recommendations
 from analyzer.superleap import lookup_merchant_products
 from analyzer.social import scrape_social_profiles
+from analyzer.competitor_insights import analyze_competitor_insights
 from experts import EXPERT_CONFIGS, build_system_prompt
 
 app = FastAPI(title="Website Checkout Scorer", version="3.0.0")
@@ -94,8 +95,8 @@ async def _superleap_lookup(url: str) -> dict:
     return {"found": False, "live_products": [], "live_product_names": [], "merchant_id": None, "account_name": None, "l30d_gmv": None}
 
 
-async def _run_full_analysis(url: str) -> dict:
-    """Run all analyzers and return a serialisable analysis dict."""
+async def _run_full_analysis(url: str) -> tuple:
+    """Run all analyzers. Returns (analysis_dict, html, final_url)."""
     html, final_url = await fetch_html(url)
     is_https = final_url.startswith("https://")
 
@@ -174,7 +175,7 @@ async def _run_full_analysis(url: str) -> dict:
         general_recommendations=general_recs,
         meta=meta,
     )
-    return response.model_dump()
+    return response.model_dump(), html, final_url
 
 
 async def _stream_azure_claude(system: str, messages: list) -> AsyncGenerator[str, None]:
@@ -244,7 +245,7 @@ async def analyze(req: AnalyzeRequest):
         raise HTTPException(status_code=400, detail="Invalid URL")
 
     try:
-        result = await _run_full_analysis(url)
+        result, _, _ = await _run_full_analysis(url)
         return result
     except httpx.HTTPStatusError as e:
         raise HTTPException(status_code=422, detail=f"Could not fetch website: HTTP {e.response.status_code}")
@@ -277,7 +278,7 @@ async def session_start(req: SessionStartRequest):
 
     # Run analysis + social scrape in parallel
     try:
-        analysis, social_profiles = await asyncio.gather(
+        (analysis, html, final_url), social_profiles = await asyncio.gather(
             _run_full_analysis(url),
             scrape_social_profiles(handles) if handles else _empty_dict(),
         )
@@ -285,6 +286,13 @@ async def session_start(req: SessionStartRequest):
         raise HTTPException(status_code=422, detail=f"Could not fetch website: HTTP {e.response.status_code}")
     except Exception as e:
         raise HTTPException(status_code=422, detail=f"Could not reach website: {str(e)}")
+
+    # Run competitor insights in background (non-blocking — best-effort)
+    competitor_insights = None
+    try:
+        competitor_insights = await analyze_competitor_insights(html, final_url, settings)
+    except Exception:
+        competitor_insights = {"industry": "", "competitors": [], "source": "none"}
 
     session_id = str(uuid.uuid4())
     # Use a clean brand name: prefer domain if title is too long
@@ -296,6 +304,7 @@ async def session_start(req: SessionStartRequest):
         "analysis": analysis,
         "social": social_profiles,
         "brand": brand,
+        "competitor_insights": competitor_insights,
     }
 
     return SessionStartResponse(
@@ -303,6 +312,7 @@ async def session_start(req: SessionStartRequest):
         analysis=analysis,
         social_profiles=social_profiles,
         brand=brand,
+        competitor_insights=competitor_insights,
     )
 
 
@@ -322,7 +332,12 @@ async def chat_stream(req: ChatRequest):
     if req.expert not in EXPERT_CONFIGS:
         raise HTTPException(status_code=400, detail=f"Unknown expert: {req.expert}")
 
-    system = build_system_prompt(req.expert, session["analysis"], session["social"])
+    system = build_system_prompt(
+        req.expert,
+        session["analysis"],
+        session["social"],
+        session.get("competitor_insights"),
+    )
 
     # Build message history
     messages = []
